@@ -1,0 +1,574 @@
+================================================================
+  PROFESSOR Q&A — Zoopernova Zoo System
+  Simulated random code pointing + expected questions & answers
+================================================================
+
+----------------------------------------------------------------
+FILE: lib/main.dart
+----------------------------------------------------------------
+
+PROFESSOR POINTS TO:
+  WidgetsFlutterBinding.ensureInitialized();
+
+Q: Why is this line here? What happens if you remove it?
+A: Flutter's engine hasn't attached to the native platform yet when main() runs.
+   If you call any async platform code (like Firebase.initializeApp) before this,
+   the app crashes. This line wires up the engine so await calls work safely
+   before runApp().
+
+---
+
+PROFESSOR POINTS TO:
+  runApp(const ProviderScope(child: MyApp()));
+
+Q: What is ProviderScope and why does MyApp have to be inside it?
+A: ProviderScope is Riverpod's root container. It stores all provider instances.
+   Any widget that calls ref.watch() or ref.read() must be a descendant of
+   ProviderScope — if MyApp is outside it, every provider call throws at runtime.
+
+---
+
+PROFESSOR POINTS TO:
+  FlutterError.onError = FirebaseCrashlytics.instance.recordFlutterFatalError;
+  PlatformDispatcher.instance.onError = (error, stack) {
+    FirebaseCrashlytics.instance.recordError(error, stack, fatal: true);
+    return true;
+  };
+
+Q: What are these two lines doing? Why do you need both?
+A: Flutter has two separate error channels:
+   - FlutterError.onError catches errors inside the Flutter widget/rendering layer
+     (e.g. a widget throws during build).
+   - PlatformDispatcher.instance.onError catches errors in async code running
+     outside Flutter's zone (e.g. a Future that throws after an await).
+   You need both to make sure no crash goes unreported to Crashlytics.
+
+---
+
+PROFESSOR POINTS TO:
+  usePathUrlStrategy();
+
+Q: What does this do?
+A: By default Flutter Web uses hash-based URLs (e.g. myapp.com/#/home).
+   usePathUrlStrategy() switches to normal path URLs (myapp.com/home),
+   which look cleaner and work properly with server-side routing.
+
+----------------------------------------------------------------
+FILE: lib/core/routes/app_router.dart
+----------------------------------------------------------------
+
+PROFESSOR POINTS TO:
+  GoRoute(
+    path: AppRoute.booking,
+    builder: (context, state) => const UserAuthGuard(child: BookingScreen()),
+  ),
+
+Q: Why is BookingScreen wrapped in UserAuthGuard instead of redirecting in the router?
+A: The guard is a widget-level check. When someone navigates to /booking,
+   UserAuthGuard runs initState, checks FirebaseAuth.instance.currentUser,
+   and if null it redirects to /login. Wrapping it here means the route is
+   declared simply and the guard is reusable on any route that needs auth.
+
+---
+
+PROFESSOR POINTS TO:
+  GoRoute(
+    path: AppRoute.eventsInfo,
+    builder: (context, state) =>
+        EventInfoScreen(event: state.extra as EventEntity),
+  ),
+
+Q: What is state.extra? Why use it instead of a URL parameter?
+A: state.extra lets you pass a full Dart object between routes (not just strings).
+   URL params like /event/:id can only carry a String — you'd have to re-fetch
+   from Firestore on the next screen. With extra you pass the already-loaded
+   EventEntity directly, avoiding an extra network call.
+
+----------------------------------------------------------------
+FILE: lib/core/widgets/user_auth_guard.dart
+----------------------------------------------------------------
+
+PROFESSOR POINTS TO:
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (!mounted) return;
+    if (FirebaseAuth.instance.currentUser == null) {
+      context.go(AppRoute.login);
+    }
+  });
+
+Q: Why use addPostFrameCallback here instead of calling context.go() directly in initState?
+A: You cannot navigate during a build or initState because the widget tree hasn't
+   fully rendered yet. addPostFrameCallback defers the navigation call until
+   after the first frame is drawn, which is the earliest safe point to call
+   context.go().
+
+---
+
+PROFESSOR POINTS TO:
+  Widget build(BuildContext context) {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
+    return widget.child;
+  }
+
+Q: Why does build() also check currentUser if initState already handles the redirect?
+A: initState runs asynchronously relative to the first build. There's a tiny
+   window where build() is called before the redirect fires. Returning a loading
+   spinner here prevents the actual child screen from flashing briefly while
+   the redirect is pending.
+
+----------------------------------------------------------------
+FILE: lib/core/widgets/admin_guard.dart
+----------------------------------------------------------------
+
+PROFESSOR POINTS TO:
+  Future<bool> _isAdmin() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return false;
+    final doc = await FirebaseFirestore.instance
+        .collection('user')
+        .doc(user.uid)
+        .get();
+    final data = doc.data();
+    return data != null && data['role'] == 'admin';
+  }
+
+Q: Walk me through what this method does step by step.
+A: 1. Gets the currently logged-in Firebase user.
+   2. If no user is logged in, immediately returns false.
+   3. Fetches the user's document from Firestore using their UID as the doc ID.
+   4. Reads the 'role' field from that document.
+   5. Returns true only if the field equals 'admin'.
+
+Q: Is there a bug here?
+A: Yes. The Security Rules define an admin by checking whether a document exists
+   in the separate 'admin' collection (not a 'role' field in 'user').
+   This client-side guard checks 'role' == 'admin' in 'user/{uid}', which is
+   a completely different check. The two can disagree — someone could pass the
+   client guard but be blocked by the Security Rules, or vice versa.
+
+---
+
+PROFESSOR POINTS TO:
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (mounted) {
+      context.go(AppRoute.adminLogin);
+    }
+  });
+
+Q: This is inside a FutureBuilder. Why is addPostFrameCallback needed here?
+A: FutureBuilder calls its builder function during the widget build phase.
+   You cannot call context.go() (a navigation action) while a build is in
+   progress. addPostFrameCallback schedules the navigation for after the
+   current frame completes.
+
+----------------------------------------------------------------
+FILE: lib/features/auth/data/datasources/auth_remote_datasource.dart
+----------------------------------------------------------------
+
+PROFESSOR POINTS TO:
+  final credential = await _auth.createUserWithEmailAndPassword(
+    email: email,
+    password: password,
+  );
+  final user = credential.user;
+  ...
+  await _firestore.collection('user').doc(user.uid).set(dto.toJson());
+
+Q: Why are there TWO separate calls here? Why not just Firebase Auth alone?
+A: Firebase Auth only stores login credentials (email + password).
+   It knows nothing about a user's name, phone number, or username.
+   The second call writes a Firestore document under 'user/{uid}' to store
+   that profile data. Both records are needed: Auth for login, Firestore
+   for profile.
+
+Q: Why is the Firestore document ID set to user.uid instead of using auto-ID?
+A: Security Rules use the pattern:
+     match /user/{uid} { allow read: if request.auth.uid == uid; }
+   This only works if the document ID equals the Auth UID. With auto-ID
+   the IDs never match, so no user could ever read their own profile.
+
+---
+
+PROFESSOR POINTS TO:
+  } on FirebaseAuthException catch (e) {
+    if (e.code == 'weak-password') return 'Password must be at least 6 characters.';
+    if (e.code == 'email-already-in-use') return 'This email is already in use.';
+    return e.message ?? 'Firebase Auth Error';
+  }
+
+Q: What is FirebaseAuthException? Why catch it separately from the general catch?
+A: FirebaseAuthException is a typed exception thrown specifically by Firebase Auth
+   for known error cases like wrong password, weak password, or duplicate email.
+   It carries a 'code' string you can check to show a user-friendly message.
+   A plain catch(e) would also catch it but you'd lose the ability to inspect
+   the code and show specific messages.
+
+----------------------------------------------------------------
+FILE: lib/features/booking/data/datasources/booking_remote_datasource.dart
+----------------------------------------------------------------
+
+PROFESSOR POINTS TO:
+  final map = <String, dynamic>{
+    'userId': _db.collection('user').doc(booking.userId),
+    ...
+  };
+
+Q: Is this correct according to the project rules?
+A: No. The CLAUDE.md rule says:
+   "Never store userId as a Firestore Reference in booking — store as plain Auth UID string"
+   This line stores a DocumentReference instead of a plain String.
+   It should be: 'userId': booking.userId
+
+---
+
+PROFESSOR POINTS TO:
+  Stream<BookingDto?> watchBooking(String bookingId) {
+    return _db
+        .collection(_collection)
+        .doc(bookingId)
+        .snapshots()
+        .map((doc) => doc.exists ? BookingDto.fromFirestore(doc) : null);
+  }
+
+Q: What is .snapshots() and how is it different from .get()?
+A: .get() is a Future — it fetches the document once and completes.
+   .snapshots() is a Stream — it emits a new value every time the Firestore
+   document changes in real-time. In PaymentScreen this is used to watch for
+   the booking status changing to 'Done' so the app can automatically navigate
+   to the ticket screen.
+
+---
+
+PROFESSOR POINTS TO:
+  Stream<List<BookingDto>> getUpcomingBookings(String userId) {
+    ...
+    .where('userId', isEqualTo: userRef)
+    .where('status', isEqualTo: 'Done')
+    .where('date', isGreaterThanOrEqualTo: startOfToday)
+    .orderBy('date', descending: false)
+
+Q: Why do you need to create a startOfToday Timestamp? Why not just DateTime.now()?
+A: The query uses isGreaterThanOrEqualTo to include bookings for today.
+   DateTime.now() includes the current time (hours/minutes/seconds), so a booking
+   for 9am today would be filtered out if you run the query at 10am.
+   By using midnight of today (year, month, day only), all bookings for today
+   are included regardless of what time the query runs.
+
+----------------------------------------------------------------
+FILE: lib/features/booking/presentation/providers/booking_providers.dart
+----------------------------------------------------------------
+
+PROFESSOR POINTS TO:
+  @riverpod
+  class BookingFormNotifier extends _$BookingFormNotifier {
+    @override
+    BookingFormState build() {
+      _loadPricing();
+      return const BookingFormState();
+    }
+
+Q: What does build() do in a Riverpod Notifier? When is it called?
+A: build() is the constructor of the notifier's state. It is called once when
+   the provider is first accessed. It returns the initial state. Here it also
+   calls _loadPricing() which fetches current ticket prices from Firestore
+   and updates the state once they arrive.
+
+---
+
+PROFESSOR POINTS TO:
+  void toggleAddOn(String addOnId) {
+    final current = Set<String>.from(state.selectedAddOnIds);
+    if (current.contains(addOnId)) {
+      current.remove(addOnId);
+    } else {
+      current.add(addOnId);
+    }
+    state = state.copyWith(selectedAddOnIds: current);
+  }
+
+Q: Why copy the Set into a new variable instead of modifying state.selectedAddOnIds directly?
+A: state is immutable in Riverpod. If you call state.selectedAddOnIds.add()
+   directly you're mutating the existing set, but Riverpod doesn't detect the
+   change because the reference hasn't changed. You must assign a new Set to
+   state via copyWith() to trigger a rebuild in the UI.
+
+---
+
+PROFESSOR POINTS TO:
+  int get ticketTotal =>
+      adultCount * adultPrice + kidCount * kidPrice + elderCount * elderPrice;
+
+  int get addOnTotal => loadedAddOns
+      .where((a) => selectedAddOnIds.contains(a.id))
+      .fold(0, (acc, a) => acc + a.calculatePrice(totalPeople));
+
+Q: These are getters, not stored fields. What is the advantage?
+A: They compute the value on demand from existing state fields.
+   If you stored totalPrice as a field you'd have to remember to update it
+   every time adultCount, kidCount, elderCount, or selectedAddOnIds changes.
+   With getters it's always correct automatically — no risk of it being stale.
+
+---
+
+PROFESSOR POINTS TO:
+  @Riverpod(keepAlive: true)
+  BookingRepository bookingRepository(Ref ref) =>
+      BookingRepositoryImpl(ref.watch(bookingRemoteDataSourceProvider));
+
+Q: What does keepAlive: true mean? What happens without it?
+A: Without keepAlive, Riverpod disposes a provider when no widget is watching it
+   (e.g. when you navigate away). With keepAlive: true the provider stays alive
+   for the entire app lifetime and is never re-created. For things like
+   repositories and datasources this is correct — you want a single instance
+   throughout the app.
+
+----------------------------------------------------------------
+FILE: lib/features/booking/presentation/screens/booking_screen.dart
+----------------------------------------------------------------
+
+PROFESSOR POINTS TO:
+  ref.listen<AsyncValue<List<AddOnEntity>>>(
+    activeAddOnsProvider,
+    (_, next) => next.whenData(notifier.setLoadedAddOns),
+  );
+
+Q: What is ref.listen doing here? Why not just use ref.watch?
+A: ref.watch rebuilds the whole widget when the value changes.
+   ref.listen runs a callback as a side effect without rebuilding —
+   here it calls setLoadedAddOns to sync the loaded add-ons into the
+   BookingFormNotifier state whenever the stream emits new data.
+   Using ref.watch for this would cause unnecessary rebuilds of BookingScreen.
+
+---
+
+PROFESSOR POINTS TO:
+  final _checkoutLoadingProvider = StateProvider.autoDispose<bool>((_) => false);
+
+Q: Why is this provider defined at the top of the file with autoDispose?
+A: It tracks a UI-only loading state (the checkout button spinner).
+   autoDispose means it's automatically destroyed when no widget is
+   watching it — in this case when BookingScreen is removed from the tree.
+   It's file-level (not inside the class) because providers must be
+   top-level or static in Riverpod.
+
+---
+
+PROFESSOR POINTS TO:
+  onDecrement: state.adultCount > 0 ? notifier.decrementAdult : null,
+
+Q: Why pass null instead of just always passing notifier.decrementAdult?
+A: When onDecrement is null the button renders as disabled (greyed out).
+   It's a simple guard so you can't decrement below zero. The _CounterControl
+   widget checks if the callback is null to decide whether to show the
+   button as active or disabled.
+
+----------------------------------------------------------------
+FILE: lib/features/booking/presentation/screens/payment_screen.dart
+----------------------------------------------------------------
+
+PROFESSOR POINTS TO:
+  final _countdownProvider =
+      StateNotifierProvider.autoDispose<_CountdownNotifier, int>(
+        (_) => _CountdownNotifier(180),
+      );
+
+Q: What does this provider do and why is the initial value 180?
+A: It creates a countdown timer that starts at 180 seconds (3 minutes).
+   _CountdownNotifier uses Timer.periodic to decrement the state by 1 every second.
+   When it reaches 0 the QR code is treated as expired and the booking is
+   automatically cancelled. autoDispose ensures the timer is cancelled and
+   resources are freed when PaymentScreen is closed.
+
+---
+
+PROFESSOR POINTS TO:
+  _bookingSub = ref
+      .read(watchBookingUseCaseProvider)
+      .call(bookingId)
+      .listen((booking) {
+        if (booking?.status == 'Done' && !_navigated && mounted) {
+          _navigated = true;
+          context.push('/ticket');
+        }
+      });
+
+Q: What is _navigated for? Why not just check mounted?
+A: Streams can emit multiple events. Without the _navigated flag, the listener
+   could fire context.push('/ticket') multiple times if the status field is
+   updated more than once while the screen is still mounted. _navigated is a
+   boolean that ensures navigation happens exactly once.
+
+---
+
+PROFESSOR POINTS TO:
+  @override
+  void dispose() {
+    _bookingSub?.cancel();
+    super.dispose();
+  }
+
+Q: Why must you cancel the StreamSubscription in dispose()?
+A: If you don't cancel it, the stream keeps listening even after PaymentScreen
+   is removed from the tree. The callback could fire on a dead widget,
+   calling setState or context.push on an unmounted widget, which causes
+   an error. Cancelling in dispose() cleans up the subscription properly.
+
+---
+
+PROFESSOR POINTS TO:
+  ref.listen<int>(_countdownProvider, (prev, next) {
+    if (prev != null && prev > 0 && next == 0) {
+      _onCountdownExpired();
+    }
+  });
+
+Q: Why check prev > 0 && next == 0 instead of just next == 0?
+A: ref.listen fires on every state change including the very first emission.
+   Without the prev > 0 guard you'd trigger _onCountdownExpired() if the
+   screen somehow opened with 0 seconds already. The check ensures expired
+   is only triggered at the exact moment the countdown crosses from 1 to 0.
+
+----------------------------------------------------------------
+FILE: lib/features/auth/presentation/screens/login_screen.dart
+----------------------------------------------------------------
+
+PROFESSOR POINTS TO:
+  void _clearErrorOnType() {
+    if (_backendError != null) {
+      setState(() => _backendError = null);
+      _formKey.currentState?.validate();
+    }
+  }
+
+Q: What is _backendError and why clear it on typing?
+A: _backendError stores the error message returned from Firebase Auth
+   (e.g. "Email or Password is not correct"). It's displayed inline in the
+   form via the _validatePassword function. Clearing it when the user starts
+   typing removes the red error message so they can correct their input without
+   the old error still showing while they type.
+
+---
+
+PROFESSOR POINTS TO:
+  await _promptEnableBiometric();
+  if (mounted) context.go(AppRoute.home);
+
+Q: Why await the biometric dialog before navigating? What happens if you don't?
+A: showDialog returns a Future that resolves when the user taps a button.
+   If you navigate away before awaiting it, the dialog stays open on top of
+   the new screen, causing UI glitches. Awaiting ensures the dialog is fully
+   dismissed before navigation happens.
+   The comment in the code also notes this avoids using an unmounted context.
+
+---
+
+PROFESSOR POINTS TO:
+  final available = await BiometricService.isAvailable().timeout(
+    const Duration(seconds: 3),
+    onTimeout: () => false,
+  );
+
+Q: Why is there a timeout on this call?
+A: On some platforms the biometric availability check can hang (e.g. in CI/CD
+   or test environments where there's no native biometric hardware).
+   The 3-second timeout ensures the app doesn't freeze waiting for a platform
+   channel that never responds — it just treats biometric as unavailable.
+
+---
+
+PROFESSOR POINTS TO:
+  if (kIsWeb) return; // Web uses Firebase session persistence, not biometric
+
+Q: What is kIsWeb?
+A: It's a compile-time constant from Flutter's foundation library that is true
+   when the app is running in a browser. Biometric (fingerprint/face ID) is a
+   native device feature — it doesn't exist on Web. This guard prevents the
+   app from trying to call biometric APIs on the web platform.
+
+----------------------------------------------------------------
+FIRESTORE SECURITY RULES
+----------------------------------------------------------------
+
+PROFESSOR POINTS TO:
+  function isAdmin() {
+    return isLoggedIn() &&
+      exists(/databases/$(database)/documents/admin/$(request.auth.uid));
+  }
+
+Q: How does this check work exactly?
+A: It checks if a document exists at path admin/{uid} where uid is the
+   currently authenticated user's UID. If a document with that UID exists
+   in the admin collection, the user is considered an admin. It does NOT
+   check any field value — just the existence of the document.
+
+---
+
+PROFESSOR POINTS TO:
+  match /booking/{id} {
+    allow create: if isLoggedIn()
+      && request.resource.data.date is timestamp
+      && request.resource.data.date > request.time;
+
+Q: What does request.resource.data mean? And what is request.time?
+A: request.resource.data is the data being written in the create request
+   (the new document's fields). request.time is the server's current timestamp.
+   This rule ensures: (1) the date field is a Firestore Timestamp type,
+   and (2) the booking date is in the future. A client cannot book a past date
+   even if they bypass the client-side validation.
+
+---
+
+PROFESSOR POINTS TO:
+  allow update: if isOwner(uid)
+    && request.resource.data.diff(resource.data).affectedKeys()
+        .hasOnly(['username', 'firstname', 'lastname', 'phoneNumber']);
+
+Q: What does this rule do?
+A: It allows a user to update their own profile document BUT restricts WHICH
+   fields they can change. .diff() computes the difference between the new data
+   and the old data. .affectedKeys() returns the set of changed fields.
+   .hasOnly([...]) ensures only those four fields are in the diff.
+   This prevents a user from changing their email or any other sensitive field
+   by submitting an update request.
+
+================================================================
+  GENERAL ARCHITECTURE QUESTIONS
+================================================================
+
+Q: What is the difference between a Repository and a DataSource?
+A: DataSource talks directly to an external service — in this project, Firestore
+   and Firebase Auth. It knows about DocumentSnapshot, Timestamp, etc.
+   Repository sits between the domain layer and the DataSource. It takes raw
+   data from the DataSource, converts it to domain entities, and presents a
+   clean interface to the rest of the app. The domain layer only knows about
+   the abstract Repository interface, never the DataSource.
+
+Q: What is a UseCase and why have one if it just calls a repository?
+A: A UseCase represents a single user action (login, create booking, delete booking).
+   Even when simple now, it gives you a place to add business logic later
+   (e.g. validation, orchestration of multiple repositories) without touching
+   the screen or the repository. It also makes the code testable in isolation:
+   you can test LoginUseCase by mocking the repository.
+
+Q: What is a DTO (Data Transfer Object)?
+A: A DTO is an object whose only purpose is to carry data from one layer to another.
+   In this project DTOs (like BookingDto) know how to parse Firestore documents
+   (fromFirestore, fromMap) and expose a toEntity() method to convert into a
+   clean domain Entity. The Entity has no idea Firebase exists.
+
+Q: Why does the project use ConsumerWidget instead of StatelessWidget?
+A: ConsumerWidget is Riverpod's version of StatelessWidget. Its build method
+   receives a WidgetRef parameter which gives access to ref.watch() and ref.read().
+   ref.watch() subscribes the widget to a provider so it rebuilds when the
+   provider's value changes. A plain StatelessWidget has no ref so it can't
+   use Riverpod.
+
+Q: What is copyWith and why is it used everywhere?
+A: copyWith is a method that returns a new instance of a class with some fields
+   changed and the rest kept the same. It's used because Riverpod state must be
+   immutable — you can't modify fields directly. You create a new state object
+   via copyWith and assign it to `state`, which triggers Riverpod to notify
+   all listeners and rebuild affected widgets.
