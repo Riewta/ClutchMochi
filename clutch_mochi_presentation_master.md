@@ -78,7 +78,6 @@ Fill Slide 8 (Traction) and Slide 9 (Ask) with this number once validated agains
 - Thailand's Gambling Act B.E. 2478 (1935) still governs how "prediction" and "lucky draw" style mechanics are treated. In March 2026 regulators confirmed loot boxes are *not* gambling as long as rewards can't be exchanged for cash and represent usage rights, not property — but a pending Game Industry Act specifically targets gambling-*like* mechanics (lotteries, lucky draws, gacha) in games. Clutch Mochi's Predictions (Pick'em) and Lucky Draw (Wheel of Fortune) features sit close to that line.
 - **Mitigation to state in the room:** points/rewards earned from predictions and the lucky draw must stay non-cashable and non-tradeable (XP, cosmetic badges, in-platform perks only) — never redeemable for money or transferable between users. Get this reviewed by a Thai gambling-law consultant before launch, and say so proactively; it shows the room you've already thought about it rather than being caught off guard.
 - PDPA (Thailand's data protection law) applies to storing linked game account tokens (Riot OAuth) and user data — confirm data handling/consent flows are compliant before scaling user acquisition.
-
 ---
 
 ## Bottom line for the room
