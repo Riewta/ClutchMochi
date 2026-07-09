@@ -13,8 +13,35 @@ import {
   Smartphone,
   Calendar,
   Users,
+  Crosshair,
+  Bomb,
+  Compass,
+  Sparkles,
+  DoorOpen,
+  Swords,
+  Shield,
+  Grid3x3,
+  Zap,
+  Radar,
+  Waves,
   type LucideIcon,
 } from "lucide-react";
+
+const GAME_ICON_MAP: Record<string, LucideIcon> = {
+  valorant: Crosshair,
+  cs2: Bomb,
+  apex: Compass,
+  overwatch2: Sparkles,
+  r6: DoorOpen,
+  lol: Swords,
+  dota2: Shield,
+  tft: Grid3x3,
+  rov: Smartphone,
+  mlbb: Zap,
+  "pubg-mobile": Radar,
+  genshin: Waves,
+  hsr: Sparkles,
+};
 import Reveal from "@/components/Reveal";
 import { useLanguage } from "@/lib/i18n/LanguageContext";
 
@@ -43,7 +70,7 @@ function StatusBadge({ status }: { status: MockTournament["status"] }) {
 }
 
 interface Props {
-  game: GameConfig;
+  game: Omit<GameConfig, "icon">;
   stats: {
     activeTournaments: number;
     itemsInMarket: number;
@@ -55,6 +82,7 @@ interface Props {
 
 export default function GameDetailClient({ game, stats, tournaments }: Props) {
   const { t } = useLanguage();
+  const FallbackIcon = GAME_ICON_MAP[game.slug];
 
   const quickLinks: { icon: LucideIcon; label: string; description: string; href: string }[] = [
     {
@@ -133,11 +161,11 @@ export default function GameDetailClient({ game, stats, tournaments }: Props) {
                   flexShrink: 0,
                 }}
               />
-            ) : (
+            ) : FallbackIcon ? (
               <span className="drop-shadow-lg flex-shrink-0 text-white">
-                <game.icon size={72} strokeWidth={1.5} />
+                <FallbackIcon size={72} strokeWidth={1.5} />
               </span>
-            )}
+            ) : null}
 
             {/* Title block */}
             <div className="flex flex-col gap-2">

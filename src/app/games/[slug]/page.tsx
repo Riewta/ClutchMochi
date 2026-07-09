@@ -72,5 +72,7 @@ export default function GamePage({ params }: Props) {
   const stats = getMockStats(game.slug);
   const tournaments = getMockTournaments(game);
 
-  return <GameDetailClient game={game} stats={stats} tournaments={tournaments} />;
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { icon: _icon, ...gameData } = game;
+  return <GameDetailClient game={gameData} stats={stats} tournaments={tournaments} />;
 }
